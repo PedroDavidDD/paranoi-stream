@@ -1,4 +1,5 @@
 import json
+import sys
 
 import pytest
 
@@ -386,3 +387,11 @@ def test_ctl_status_still_never_starts_a_player(monkeypatch, capsys):
                         lambda: (_ for _ in ()).throw(NoPlayer("nothing is playing")))
     assert main(["ctl", "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "running": False}
+
+
+def test_ctl_json_reports_a_client_that_cannot_be_imported(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "gentle_stream.client", None)     # importing it raises ImportError
+    assert main(["ctl", "status", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "unavailable"
+    with pytest.raises(ImportError):                                    # without --json the cause stays visible
+        main(["ctl", "status"])

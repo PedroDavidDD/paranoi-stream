@@ -115,9 +115,15 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
     elif value:
         return fail("invalid_request", f"{action} takes no arguments")
 
+    try:   # apart from the next one, whose except clauses need these names
+        from .client import NoPlayer, PlayerError, PlayerGone, connect, ensure
+    except Exception:
+        if as_json:
+            return fail("unavailable", "unexpected error from the player")
+        raise
+
     player = None
     try:
-        from .client import NoPlayer, PlayerError, PlayerGone, connect, ensure
         player = ensure() if action == "start" else connect()
         if action in ("status", "start"):
             state = player.request("state")
