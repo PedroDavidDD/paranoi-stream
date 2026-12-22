@@ -11,11 +11,14 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .engine import SR, Engine
 from .style import Style
+
+if TYPE_CHECKING:   # not at run time: every `ctl` call imports this module, and the engine loads scipy (seconds)
+    from .engine import Engine
 
 RAMP_SECONDS = 0.03
 CROSSFADE_SECONDS = 0.08

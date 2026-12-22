@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 
 import pytest
@@ -395,3 +396,8 @@ def test_ctl_json_reports_a_client_that_cannot_be_imported(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "unavailable"
     with pytest.raises(ImportError):                                    # without --json the cause stays visible
         main(["ctl", "status"])
+
+
+def test_controlling_the_player_does_not_load_the_engine():
+    code = "import sys, gentle_stream.client; sys.exit('scipy' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 0
