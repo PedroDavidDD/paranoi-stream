@@ -9,7 +9,7 @@ You need [uv](https://docs.astral.sh/uv/) and, to describe moods, Gentle Shell w
 From this folder, in PowerShell:
 
 ```powershell
-uv tool install --python 3.13 .
+uv tool install --python 3.13 --compile-bytecode .
 gentle-stream
 ```
 
@@ -46,7 +46,7 @@ gentle-stream ctl stop
 git fetch upstream
 git merge upstream/main
 uv run pytest
-uv tool install --python 3.13 --reinstall .
+uv tool install --python 3.13 --compile-bytecode --reinstall .
 ```
 
 System differences are all in [`platform_ipc.py`](src/gentle_stream/platform_ipc.py); that is where to look when a
