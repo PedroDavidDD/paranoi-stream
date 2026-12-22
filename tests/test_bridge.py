@@ -18,7 +18,7 @@ USAGE = {"input": 1069, "output": 14, "cacheRead": 200, "cacheWrite": 16400, "re
 
 
 def jsonl(*parts, usage=USAGE):
-    """What `gentle-shell -- -p --mode json` prints: one event per line, the answer in the assistant message_end."""
+    """What `gentle-shell -p --mode json` prints: one event per line, the answer in the assistant message_end."""
     events = [
         {"type": "session", "version": 3, "id": "s"},
         {"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": "{\"name\": \"no\"}"}]}},
@@ -74,7 +74,8 @@ def test_command_runs_non_interactive_with_the_chosen_model(fake):
     run, argv = fake
     GentleShell(binary=str(run('{"name": "x"}')), model="claude-bridge/claude-haiku-5-5").interpret("calm", Style())
     args = argv()
-    assert args[0] == "--" and "-p" in args and "--no-session" in args and "-nt" in args
+    assert args[0] == "-p" and "--no-session" in args and "-nt" in args
+    assert args.index("--") == len(args) - 2               # `--` ends the options: every flag comes before it
     assert args[args.index("--model") + 1] == "claude-bridge/claude-haiku-5-5"
     assert "calm" in args[-1] and '"progression"' in args[-1]
     assert args[args.index("--mode") + 1] == "json"
@@ -121,7 +122,7 @@ def test_list_models_reads_the_provider_model_table(fake):
     run, argv = fake
     models = GentleShell(binary=str(run(MODELS_TABLE))).list_models()
     assert models == ["claude-bridge/claude-haiku-5-5", "openai-codex/gpt-6-luna"]
-    assert "--list-models" in argv()
+    assert "--list-models" in argv() and "--" not in argv()
 
 
 def test_cancel_kills_a_running_gentle_shell(fake):

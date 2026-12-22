@@ -1,6 +1,6 @@
 """Mood interpretation through Gentle Shell.
 
-Runs `gentle-shell -- -p --mode json` non-interactively (no session, no tools, no context files) with the model the
+Runs `gentle-shell -p --mode json` non-interactively (no session, no tools, no context files) with the model the
 person chose, asks for a JSON object describing the music, and validates it into a `Style`. The JSONL events also
 carry the token usage and cost of the call.
 """
@@ -153,7 +153,7 @@ class GentleShell:
     def _run(self, args: list[str]) -> str:
         try:
             # own process group: gentle-shell is a launcher that spawns pi, and cancel() must stop both
-            proc = subprocess.Popen([self.binary, "--", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            proc = subprocess.Popen([self.binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     stdin=subprocess.DEVNULL, text=True, start_new_session=True)
         except FileNotFoundError:
             raise InterpretError(f"{self.binary} not found: install Gentle Shell or pass --gentle-shell") from None
@@ -196,7 +196,7 @@ class GentleShell:
         args = ["-p", "--mode", "json", *QUIET_FLAGS, "--thinking", "off"]
         if self.model:
             args += ["--model", self.model]
-        return [*args, prompt]
+        return [*args, "--", prompt]   # `--` ends the options, so only the prompt follows it
 
     def interpret(self, mood: str, current: Style) -> Style:
         """Blocking: ask the model for the style of `mood`; fields it omits keep `current`."""
