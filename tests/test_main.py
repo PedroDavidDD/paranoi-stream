@@ -1,3 +1,4 @@
+import io
 import json
 import subprocess
 import sys
@@ -396,6 +397,51 @@ def test_ctl_json_reports_a_client_that_cannot_be_imported(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "unavailable"
     with pytest.raises(ImportError):                                    # without --json the cause stays visible
         main(["ctl", "status"])
+
+
+def test_ctl_session_handles_multiple_requests_in_one_process(monkeypatch, capsys):
+    requests = [
+        {"action": "pause"},
+        {"action": "volume", "value": ["35"]},
+    ]
+    calls = []
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(request) + "\n" for request in requests)))
+
+    def fake_ctl(action, as_json=False, value=None, gentle_shell="gentle-shell", model=None):
+        calls.append((action, as_json, value, gentle_shell, model))
+        print(json.dumps({"ok": True, "action": action}))
+        return 0
+
+    monkeypatch.setattr("gentle_stream.ctl", fake_ctl)
+
+    assert main(["--gentle-shell", "shell.exe", "--model", "provider/model", "ctl-session"]) == 0
+    assert calls == [
+        ("pause", True, [], "shell.exe", "provider/model"),
+        ("volume", True, ["35"], "shell.exe", "provider/model"),
+    ]
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"ok": True, "action": "pause"},
+        {"ok": True, "action": "volume"},
+    ]
+
+
+def test_ctl_session_rejects_malformed_requests_without_stopping(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("not json\n{\"action\": 3}\n{\"action\": \"play\"}\n"))
+    calls = []
+
+    def fake_ctl(action, as_json=False, value=None, gentle_shell="gentle-shell", model=None):
+        calls.append(action)
+        print(json.dumps({"ok": True}))
+        return 0
+
+    monkeypatch.setattr("gentle_stream.ctl", fake_ctl)
+
+    assert main(["ctl-session"]) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line.get("error", {}).get("code") for line in lines[:2]] == ["invalid_request", "invalid_request"]
+    assert lines[2] == {"ok": True}
+    assert calls == ["play"]
 
 
 def test_controlling_the_player_does_not_load_the_engine():

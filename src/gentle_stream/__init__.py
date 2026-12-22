@@ -170,6 +170,25 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
         raise
 
 
+def ctl_session(gentle_shell: str = "gentle-shell", model: str | None = None) -> int:
+    """Read JSONL control requests until stdin closes, keeping Python warm between controls."""
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict) or not isinstance(request.get("action"), str):
+                raise ValueError
+            value = request.get("value", [])
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                raise ValueError
+        except (json.JSONDecodeError, ValueError):
+            print(json.dumps(_error("invalid_request", "request must contain an action and string arguments")),
+                  flush=True)
+            continue
+        ctl(request["action"], True, value, gentle_shell, model)
+        sys.stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from .platform_ipc import use_utf8_output
 
@@ -188,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="gentle-shell executable (default: %(default)s)")
     sub = ap.add_subparsers(dest="command", metavar="command")
     sub.add_parser("setup-samples", help="download the FluidR3_GM soundfont (MIT) for sampled instruments, once")
+    sub.add_parser("ctl-session", help=argparse.SUPPRESS)
     ctl_parser = sub.add_parser("ctl", help="control the music playing in the background")
     ctl_parser.add_argument("action",
                             choices=("play", "pause", "toggle", "next", "stop", "status", "start", "volume", "mood"))
@@ -198,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.command == "ctl":
         return ctl(args.action, args.as_json, args.value, args.gentle_shell, args.model)
+    if args.command == "ctl-session":
+        return ctl_session(args.gentle_shell, args.model)
     if args.command == "setup-samples":
         from . import samples
 
