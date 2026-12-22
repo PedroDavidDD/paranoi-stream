@@ -209,7 +209,7 @@ class Player:
         of SPECTRUM_TILT dB/octave makes pink noise flat. Stateless, so any thread may call it.
         """
         df = self.engine.sr / SPECTRUM_SIZE
-        x = self._tail * self._window
+        x = np.nan_to_num(self._tail * self._window)   # one bad sample must not take the display down
         power = np.abs(np.fft.rfft(x)) ** 2 * (2 / self._window.sum()) ** 2
         # bin k covers [(k - 0.5) df, (k + 0.5) df]; interpolating the running sum integrates fractional bins
         cum = np.concatenate([[0.0], np.cumsum(power)])

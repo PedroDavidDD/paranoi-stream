@@ -249,3 +249,9 @@ def test_procedural_voices():
 def test_sampled_voices():
     shared = samples.SampleInstruments(samples.load_renderer(REAL), np.random.default_rng(0))
     _check_voices(JAZZ.instruments(np.random.default_rng(0), SR, shared))
+
+
+@pytest.mark.parametrize("bpm", [72, 87, 88, 94, 96])
+def test_the_brush_swirl_is_finite_at_every_tempo(bpm):
+    v = JAZZ.instruments(np.random.default_rng(0), SR, None)
+    assert np.isfinite(v.swirl(2 * 60 / bpm)).all()

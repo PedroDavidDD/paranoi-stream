@@ -261,3 +261,9 @@ def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(mon
     assert set(calls) == {64}
     for i, block in enumerate(out.writes, start=1):       # each block is what the callback produced, in order
         assert block.shape == (64, 2) and block.dtype == np.float32 and (block == i).all()
+
+
+def test_a_bad_sample_does_not_reach_the_spectrum():
+    p = Player(Engine(), stream_factory=FakeStream)
+    p._tail[100] = np.nan
+    assert np.isfinite(p.spectrum(48)).all()
