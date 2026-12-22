@@ -109,6 +109,8 @@ cd gentle-stream
 uv run gentle-stream
 ```
 
+On native Windows, see [WINDOWS.md](WINDOWS.md).
+
 It starts playing right away. Press `/`, describe a mood, press `Enter`.
 
 ```bash
