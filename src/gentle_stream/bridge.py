@@ -7,13 +7,12 @@ carry the token usage and cost of the call.
 from __future__ import annotations
 
 import json
-import os
 import re
-import signal
 import subprocess
 import threading
 from dataclasses import dataclass, field
 
+from . import platform_ipc
 from .genres import NAMES as GENRE_NAMES, REGISTRY
 from .style import CHORD_INSTRUMENTS, DRUMS, KEYS, LEAD_INSTRUMENTS, MODES, Style
 
@@ -152,17 +151,20 @@ class GentleShell:
 
     def _run(self, args: list[str]) -> str:
         try:
-            # own process group: gentle-shell is a launcher that spawns pi, and cancel() must stop both
-            proc = subprocess.Popen([self.binary, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+            # a tree: gentle-shell is a launcher that spawns pi, and cancel() must stop both
+            proc = platform_ipc.ProcessTree([*platform_ipc.program_argv(self.binary), *args],
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                            text=True, encoding="utf-8", errors="replace")
         except FileNotFoundError:
             raise InterpretError(f"{self.binary} not found: install Gentle Shell or pass --gentle-shell") from None
+        except OSError as e:
+            raise InterpretError(f"cannot run {self.binary}: {e}") from None
         with self._procs_lock:
             self._procs.add(proc)
         try:
             stdout, stderr = proc.communicate(timeout=self.timeout)
         except subprocess.TimeoutExpired:
-            self._kill(proc)
+            proc.kill_tree()
             proc.communicate()
             raise InterpretError(f"gentle-shell timed out after {self.timeout:g}s") from None
         finally:
@@ -177,20 +179,13 @@ class GentleShell:
             raise InterpretError(detail[-1] if detail else f"exit code {proc.returncode}")
         return stdout
 
-    @staticmethod
-    def _kill(proc: subprocess.Popen) -> None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-
     def cancel(self) -> None:
         """Stop every running gentle-shell call; each one raises InterpretError("cancelled")."""
         with self._procs_lock:
             procs = list(self._procs)
             self._cancelled.update(procs)
         for proc in procs:
-            self._kill(proc)
+            proc.kill_tree()
 
     def command(self, prompt: str) -> list[str]:
         args = ["-p", "--mode", "json", *QUIET_FLAGS, "--thinking", "off"]

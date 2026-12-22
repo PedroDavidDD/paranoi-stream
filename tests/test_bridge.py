@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import stat
 import textwrap
 
@@ -7,6 +8,8 @@ import pytest
 
 from gentle_stream.bridge import GentleShell, InterpretError, Usage
 from gentle_stream.style import Style
+
+from .processes import WINDOWS, alive
 
 MODELS_TABLE = """provider       model              context  max-out  thinking  images
 claude-bridge  claude-haiku-5-5   1M       128K     yes       yes
@@ -34,10 +37,44 @@ def text(t):
     return {"type": "text", "text": t}
 
 
+def fake_launcher(tmp_path, log):
+    """gentle-shell the way Windows has it: the bundle's `.cmd`, which picks a Node.js and a script."""
+    if shutil.which("node.exe") is None:
+        pytest.skip("needs Node.js on PATH")
+    script = tmp_path / "versions" / "1.2.3" / "gentle-shell.mjs"
+    script.parent.mkdir(parents=True)
+    script.write_text(textwrap.dedent(f"""\
+        import fs from "node:fs";
+        import {{ spawn }} from "node:child_process";
+        fs.writeFileSync({json.dumps(str(log))}, JSON.stringify(process.argv.slice(2)));
+        const env = process.env, sleep = Number(env.FAKE_SLEEP ?? 0) * 1000;
+        if (sleep) {{
+            const child = spawn(process.execPath, ["-e", `setTimeout(() => {{}}, ${{sleep}})`],
+                                {{ stdio: "inherit", detached: true }});
+            fs.writeFileSync({json.dumps(str(log.with_name("child.pid")))}, String(child.pid));
+        }}
+        setTimeout(() => {{
+            process.stdout.write(env.FAKE_STDOUT ?? "");
+            process.stderr.write(env.FAKE_STDERR ?? "");
+            process.exitCode = Number(env.FAKE_CODE ?? 0);
+        }}, sleep);
+        """), encoding="utf-8")
+    (tmp_path / "current").write_text("1.2.3\n")
+    launcher = tmp_path / "bin" / "gentle-shell.cmd"
+    launcher.parent.mkdir()
+    launcher.write_text('@echo off\n'
+                        'set /p GENTLE_SHELL_CURRENT=<"%~dp0..\\current"\n'
+                        '"node.exe" "%~dp0..\\versions\\%GENTLE_SHELL_CURRENT%\\gentle-shell.mjs" %*\n')
+    return launcher
+
+
 @pytest.fixture
 def fake(tmp_path):
     """A fake gentle-shell: records its argv and prints FAKE_STDOUT / FAKE_STDERR, exiting with FAKE_CODE."""
     log = tmp_path / "argv.json"
+    if WINDOWS:
+        yield from fake_runs(fake_launcher(tmp_path, log), log)
+        return
     script = tmp_path / "gentle-shell"
     script.write_text(textwrap.dedent(f"""\
         #!/usr/bin/env python3
@@ -49,12 +86,15 @@ def fake(tmp_path):
         sys.exit(int(os.environ.get("FAKE_CODE", "0")))
         """))
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    yield from fake_runs(script, log)
 
+
+def fake_runs(script, log):
     def run(stdout="", stderr="", code=0, sleep=0):
         os.environ.update(FAKE_STDOUT=stdout, FAKE_STDERR=stderr, FAKE_CODE=str(code), FAKE_SLEEP=str(sleep))
         return script
 
-    yield run, (lambda: json.loads(log.read_text()))
+    yield run, (lambda: json.loads(log.read_text(encoding="utf-8")))
     for k in ("FAKE_STDOUT", "FAKE_STDERR", "FAKE_CODE", "FAKE_SLEEP"):
         os.environ.pop(k, None)
 
@@ -147,6 +187,27 @@ def test_cancel_kills_a_running_gentle_shell(fake):
     t.join(5)
     assert not t.is_alive() and time.monotonic() - t0 < 2
     assert errors == ["cancelled"]
+
+
+def test_a_mood_reaches_the_model_word_for_word(fake):
+    run, argv = fake
+    mood = 'a "b" & calc.exe | %PATH% ^ > x \\" ñandú 夜 \n$(id) `id`'
+    GentleShell(binary=str(run('{"name": "x"}'))).interpret(mood, Style())
+    assert mood in argv()[-1]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="the POSIX fake starts no child")
+def test_a_timeout_ends_what_gentle_shell_started_too(fake, tmp_path):
+    run, _ = fake
+    with pytest.raises(InterpretError, match="timed out"):
+        GentleShell(binary=str(run("", sleep=30)), timeout=2).interpret("x", Style())
+    assert not alive(int((tmp_path / "child.pid").read_text()))
+
+
+def test_the_answer_is_read_as_utf8(fake):
+    run, _ = fake
+    s = GentleShell(binary=str(run('{"name": "Café 夜"}'))).interpret("x", Style())
+    assert s.name == "Café 夜"
 
 
 def test_prompt_lists_every_genre_with_its_description(fake):

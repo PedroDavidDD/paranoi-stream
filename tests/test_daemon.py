@@ -1,7 +1,7 @@
 """The background player: a `gentle-stream daemon` process that owns the audio, controlled over a private socket.
 
-Every test runs its daemons in a short private runtime dir under /tmp (AF_UNIX paths are limited to ~104 bytes) with
-a fake audio stream, and stops or kills them afterwards. The user's real runtime dir is never touched.
+Every test runs its daemons in a short private runtime dir (under /tmp: AF_UNIX paths are limited to ~104 bytes) with a
+fake audio stream, and stops or kills them afterwards. The user's real runtime dir is never touched.
 """
 import json
 import os
@@ -19,10 +19,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gentle_stream import main
+from gentle_stream import main, platform_ipc
 from gentle_stream.style import Style
 
+from .processes import WINDOWS, alive, kill
+
 REPO = str(Path(__file__).resolve().parents[1])
+posix_only = pytest.mark.skipif(WINDOWS, reason="modes, Unix sockets and SIGTERM; test_platform_ipc has the Windows side")
 
 
 class FakeAudio:
@@ -66,14 +69,6 @@ def wait_for(cond, timeout=10.0):
         time.sleep(0.02)
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 def daemon_pids(run):
     lock = run / "player.lock"
     text = lock.read_text().strip() if lock.exists() else ""
@@ -83,12 +78,13 @@ def daemon_pids(run):
 @pytest.fixture
 def runtime(monkeypatch):
     """A private runtime dir for the daemons of one test; any daemon left behind is stopped, then killed."""
-    root = Path(tempfile.mkdtemp(prefix="gs-", dir="/tmp"))
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(root))
+    root = Path(tempfile.mkdtemp(prefix="gs-", dir=None if WINDOWS else "/tmp"))
+    monkeypatch.setenv("LOCALAPPDATA" if WINDOWS else "XDG_RUNTIME_DIR", str(root))
     monkeypatch.setenv("XDG_CACHE_HOME", str(root / "cache"))     # no soundfont: fast procedural instruments
     monkeypatch.setenv("PYTHONPATH", REPO)                          # the daemon imports FakeAudio from here
     monkeypatch.setenv("GENTLE_STREAM_AUDIO_FACTORY", "tests.test_daemon:FakeAudio")
-    run = root / "gentle-stream"
+    run = platform_ipc.runtime_dir()
+    assert run.is_relative_to(root)
     try:
         yield run
     finally:
@@ -102,8 +98,12 @@ def runtime(monkeypatch):
         finally:
             for pid in pids:
                 if alive(pid):
-                    os.kill(pid, signal.SIGKILL)
-            shutil.rmtree(root, ignore_errors=True)
+                    kill(pid)
+            for _ in range(100):   # Windows keeps the log until the process that has it open is gone
+                shutil.rmtree(root, ignore_errors=True)
+                if not root.exists():
+                    break
+                time.sleep(0.02)
 
 
 def run_ctl(capsys, action):
@@ -136,6 +136,7 @@ def test_the_first_client_starts_the_player_and_the_next_one_attaches(runtime):
     assert client.connect().pid == pid             # detaching leaves it running
 
 
+@posix_only
 def test_the_runtime_dir_and_the_authkey_are_private(runtime):
     from gentle_stream import client
 
@@ -146,13 +147,13 @@ def test_the_runtime_dir_and_the_authkey_are_private(runtime):
 
 
 def test_a_wrong_authkey_is_refused(runtime):
-    from multiprocessing.connection import AuthenticationError, Client
+    from multiprocessing.connection import AuthenticationError
 
     from gentle_stream import client
 
     client.ensure().detach()
     with pytest.raises((AuthenticationError, EOFError, OSError)):
-        Client(str(runtime / "player.sock"), family="AF_UNIX", authkey=b"not the key")
+        platform_ipc.connect(runtime / "player.sock", b"not the key")
     assert client.connect().playing                # the player survives the attempt
 
 
@@ -170,7 +171,7 @@ def test_a_crashed_player_is_detected_and_replaced(runtime, capsys):
     from gentle_stream import client
 
     pid = client.ensure().pid
-    os.kill(pid, signal.SIGKILL)                   # leaves the socket file behind
+    kill(pid)                                      # leaves the socket file behind
     wait_for(lambda: not alive(pid))
     assert (runtime / "player.sock").exists()
     assert run_ctl(capsys, "status") == (0, '{"running": false}\n', "")
@@ -178,6 +179,7 @@ def test_a_crashed_player_is_detected_and_replaced(runtime, capsys):
     assert fresh.pid != pid and fresh.playing
 
 
+@posix_only
 def test_a_stale_socket_file_is_replaced(runtime):
     from gentle_stream import client
 
@@ -202,6 +204,7 @@ def test_stop_ends_the_player_process(runtime):
         client.connect()
 
 
+@posix_only
 def test_sigterm_ends_the_player_cleanly(runtime):
     from gentle_stream import client
 

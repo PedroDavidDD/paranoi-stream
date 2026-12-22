@@ -11,17 +11,13 @@ controls do nothing and `spectrum()` raises `PlayerGone`, which the TUI takes as
 from __future__ import annotations
 
 import json
-import os
-import select
-import subprocess
-import sys
 import threading
 import time
-from multiprocessing.connection import AuthenticationError, Client
+from multiprocessing.connection import AuthenticationError
 
 import numpy as np
 
-from . import daemon
+from . import daemon, platform_ipc
 from .player import NowPlaying, settle
 from .style import Style
 
@@ -56,7 +52,7 @@ def connect() -> PlayerClient:
     except (OSError, daemon.RuntimeDirError) as e:
         raise PlayerError(str(e)) from None
     try:
-        conn = Client(str(paths.sock), family="AF_UNIX", authkey=key)
+        conn = platform_ipc.connect(paths.sock, key)
     except (FileNotFoundError, ConnectionRefusedError, AuthenticationError, EOFError):
         raise NoPlayer("nothing is playing") from None
     except OSError as e:
@@ -87,27 +83,12 @@ def ensure(timeout: float = STARTUP_TIMEOUT) -> PlayerClient:
 def _spawn(deadline: float) -> None:
     """Start `gentle-stream daemon` detached from this terminal and wait until it reports its startup."""
     paths = daemon.prepare()
-    r, w = os.pipe()
     try:
-        with open(paths.log, "ab") as log:
-            proc = subprocess.Popen([sys.executable, "-m", "gentle_stream", "daemon", "--ready-fd", str(w)],
-                                    pass_fds=(w,), start_new_session=True, cwd="/", stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=log)
-    finally:
-        os.close(w)
-    threading.Thread(target=proc.wait, daemon=True).start()   # reap it if it ends while we still run
-    try:
-        line = b""
-        while not line.endswith(b"\n"):
-            left = deadline - time.monotonic()
-            if left <= 0 or not select.select([r], [], [], left)[0]:
-                raise PlayerError(f"the player did not start in time (see {paths.log})")
-            chunk = os.read(r, 4096)
-            if not chunk:
-                raise PlayerError(f"the player stopped while starting (see {paths.log})")
-            line += chunk
-    finally:
-        os.close(r)
+        line = platform_ipc.start_player(paths.log, deadline)
+    except TimeoutError:
+        raise PlayerError(f"the player did not start in time (see {paths.log})") from None
+    except EOFError:
+        raise PlayerError(f"the player stopped while starting (see {paths.log})") from None
     message = json.loads(line)
     if "error" in message:
         raise (AudioError if message.get("audio") else PlayerError)(message["error"])

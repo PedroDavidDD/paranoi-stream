@@ -70,7 +70,7 @@ def setup_samples(cache: Path | None = None, url: str | None = None, sha256: str
         deb = _download(url, sha256, cache, temps, progress)
         sf2_tmp, copyright = _extract(deb, cache, temps)
         lic_tmp = _temp(cache, temps)
-        lic_tmp.write_text(_licenses(url, sha256, copyright))
+        lic_tmp.write_text(_licenses(url, sha256, copyright), encoding="utf-8")
         for p in (sf2_tmp, lic_tmp):
             p.chmod(0o644)
         os.replace(sf2_tmp, cache / SF2_NAME)

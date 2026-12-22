@@ -171,6 +171,9 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
 
 
 def main(argv: list[str] | None = None) -> int:
+    from .platform_ipc import use_utf8_output
+
+    use_utf8_output()
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["daemon"]:   # the background player, started by the TUI; not listed in --help
         from .daemon import main as daemon_main
